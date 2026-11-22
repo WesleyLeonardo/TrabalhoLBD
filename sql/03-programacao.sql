@@ -325,3 +325,123 @@ CREATE TRIGGER tg_validar_escalacao
     BEFORE INSERT OR UPDATE OR DELETE ON escalacao
     FOR EACH ROW
     EXECUTE FUNCTION fn_tg_validar_escalacao();
+
+------------
+--- (d) ---
+------------
+CREATE OR REPLACE FUNCTION fn_tg_integridade_scout()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = trabalholbd, public
+AS $$
+DECLARE
+    v_num_rodada    SMALLINT;
+    v_estado_rodada VARCHAR(12);
+    v_valida        BOOLEAN;
+    v_id_posicao    SMALLINT;
+    v_pos_nome      VARCHAR(30);
+    v_apelido       VARCHAR(80);
+BEGIN
+    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND NEW.id_partida <> OLD.id_partida) THEN
+        SELECT pt.num_rodada, r.estado
+          INTO v_num_rodada, v_estado_rodada
+          FROM partida pt
+          JOIN rodada  r ON r.numero = pt.num_rodada
+         WHERE pt.id_partida = OLD.id_partida;
+
+        IF v_estado_rodada = 'consolidada' THEN
+            RAISE EXCEPTION
+                'Não é possível alterar ou remover scouts da rodada %: a rodada já está consolidada',
+                v_num_rodada;
+        END IF;
+
+        IF TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+    END IF;
+
+    SELECT pt.num_rodada, pt.valida, r.estado
+      INTO v_num_rodada, v_valida, v_estado_rodada
+      FROM partida pt
+      JOIN rodada  r ON r.numero = pt.num_rodada
+     WHERE pt.id_partida = NEW.id_partida;
+
+    IF v_estado_rodada = 'consolidada' THEN
+        RAISE EXCEPTION
+            'Não é possível inserir ou alterar scouts na rodada %: a rodada já está consolidada',
+            v_num_rodada;
+    END IF;
+
+    IF NOT v_valida THEN
+        RAISE EXCEPTION
+            'Não é permitido registrar scout na partida % (rodada %): a partida está marcada como não válida ou adiada.',
+            NEW.id_partida, v_num_rodada;
+    END IF;
+
+    SELECT a.id_posicao, p.nome, a.apelido
+      INTO v_id_posicao, v_pos_nome, v_apelido
+      FROM atleta a
+      JOIN posicao p ON p.id_posicao = a.id_posicao
+     WHERE a.id_atleta = NEW.id_atleta;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM scout_posicao sp
+         WHERE sp.sigla_scout = NEW.sigla_scout
+           AND sp.id_posicao  = v_id_posicao
+    ) THEN
+        RAISE EXCEPTION
+            'O scout "%" não é permitido para a posição "%" (atleta "%", ID %).',
+            NEW.sigla_scout, v_pos_nome, v_apelido, NEW.id_atleta;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS tg_integridade_scout ON estatistica_scout;
+CREATE TRIGGER tg_integridade_scout
+    BEFORE INSERT OR UPDATE OR DELETE ON estatistica_scout
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_tg_integridade_scout();
+
+CREATE OR REPLACE FUNCTION fn_tg_transicao_rodada()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = trabalholbd, public
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.estado = 'consolidada' THEN
+            RAISE EXCEPTION 'Não é possível excluir a rodada %: rodadas consolidadas são imutáveis.', OLD.numero;
+        END IF;
+        RETURN OLD;
+    END IF;
+
+    IF OLD.estado = 'consolidada' AND NEW.estado <> 'consolidada' THEN
+        RAISE EXCEPTION
+            'Não é possível alterar o estado da rodada %: rodadas consolidadas são imutáveis',
+            OLD.numero;
+    END IF;
+
+    IF OLD.estado = 'aberta' AND NEW.estado = 'consolidada' THEN
+        RAISE EXCEPTION
+            'A rodada % não pode passar diretamente de "aberta" para "consolidada"; é obrigatório fechá-la antes.',
+            OLD.numero;
+    END IF;
+
+    IF OLD.estado = 'fechada' AND NEW.estado = 'aberta' THEN
+        RAISE EXCEPTION
+            'A rodada % já foi fechada e não pode retornar ao estado "aberta".',
+            OLD.numero;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS tg_transicao_rodada ON rodada;
+CREATE TRIGGER tg_transicao_rodada
+    BEFORE UPDATE OR DELETE ON rodada
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_tg_transicao_rodada();
