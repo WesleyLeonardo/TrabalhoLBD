@@ -13,7 +13,7 @@ import psycopg2
 import requests
 
 API_BASE_URL = "https://api.cartola.globo.com"
-DEFAULT_CACHE_DIR = Path("cache_cartola")
+DEFAULT_CACHE_DIR = Path("./carga/cache_cartola")
 RATE_LIMIT_SECONDS = 1.0
 
 HTTP_HEADERS = {

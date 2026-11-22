@@ -821,7 +821,7 @@ class Trabalho:
             linhas,
         )
 
-            def menu_admin(self) -> None:
+    def menu_admin(self) -> None:
         while True:
             print("\n--- ADMINISTRAÇÃO ---")
             print("1. Listar rodadas e estados")
