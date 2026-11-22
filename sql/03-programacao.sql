@@ -1,5 +1,4 @@
 SET search_path TO trabalholbd, public;
-SET search_path TO trabalholbd, public;
 
 ------------
 --- (a) ---
