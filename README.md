@@ -8,9 +8,10 @@ Repositório para o trabalho de LBD
 Link:
 <https://github.com/WesleyLeonardo/TrabalhoLBD>
 
-## Vídeo
+## Vídeo - Usar Login @ufms.br
 Link: 
 LINK-REMOVIDO
+
 
 ## Pré-requisitos
 
