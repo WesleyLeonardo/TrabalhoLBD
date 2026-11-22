@@ -107,3 +107,59 @@ BEGIN
     RETURN ROUND(v_pontuacao, 2);
 END;
 $$;
+
+------------
+--- (b) --- 
+------------
+CREATE OR REPLACE FUNCTION fn_pontuacao_escalacao(
+    p_id_tecnico INTEGER,
+    p_num_rodada SMALLINT
+)
+RETURNS NUMERIC(10, 2)
+LANGUAGE plpgsql
+STABLE
+SET search_path = trabalholbd, public
+AS $$
+DECLARE
+    v_status VARCHAR(12);
+    v_total  NUMERIC(10, 2);
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM tecnico WHERE id_tecnico = p_id_tecnico) THEN
+        RAISE EXCEPTION 'Técnico com ID % não encontrado.', p_id_tecnico;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM rodada WHERE numero = p_num_rodada) THEN
+        RAISE EXCEPTION 'Rodada % não encontrada.', p_num_rodada;
+    END IF;
+
+    SELECT e.status
+      INTO v_status
+      FROM escalacao e
+     WHERE e.id_tecnico = p_id_tecnico
+       AND e.num_rodada = p_num_rodada;
+
+    -- Técnico que não escalou ou não confirmou faz zero pontos
+    IF NOT FOUND OR v_status <> 'confirmada' THEN
+        RETURN 0.00;
+    END IF;
+
+    SELECT COALESCE(
+               SUM(
+                   CASE
+                       WHEN ea.eh_capitao AND pos.abreviacao <> 'tec'
+                       THEN fn_pontuacao_atleta(ea.id_atleta, p_num_rodada) * 1.5
+                       ELSE fn_pontuacao_atleta(ea.id_atleta, p_num_rodada)
+                   END
+               ),
+               0.00
+           )
+      INTO v_total
+      FROM escalacao_atleta ea
+      JOIN atleta a    ON a.id_atleta  = ea.id_atleta
+      JOIN posicao pos ON pos.id_posicao = a.id_posicao
+     WHERE ea.id_tecnico = p_id_tecnico
+       AND ea.num_rodada = p_num_rodada;
+
+    RETURN ROUND(v_total, 2);
+END;
+$$;
