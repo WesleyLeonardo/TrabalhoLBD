@@ -445,3 +445,161 @@ CREATE TRIGGER tg_transicao_rodada
     BEFORE UPDATE OR DELETE ON rodada
     FOR EACH ROW
     EXECUTE FUNCTION fn_tg_transicao_rodada();
+
+
+------------
+--- (e) ---
+------------
+CREATE OR REPLACE PROCEDURE sp_confirmar_escalacao(
+    p_id_tecnico INTEGER,
+    p_num_rodada SMALLINT
+)
+LANGUAGE plpgsql
+SET search_path = trabalholbd, public
+AS $$
+DECLARE
+    v_estado_rodada  VARCHAR(12);
+    v_id_esquema     SMALLINT;
+    v_nome_esquema   VARCHAR(10);
+    v_status_esc     VARCHAR(12);
+    v_total_esquema  INTEGER;
+    v_qtd_cap_atleta INTEGER;
+    v_qtd_cap_tec    INTEGER;
+    v_patrimonio     NUMERIC(10, 2);
+    v_custo_total    NUMERIC(10, 2);
+    v_invalido       RECORD;
+    v_pos            RECORD;
+BEGIN
+    SELECT r.estado
+      INTO v_estado_rodada
+      FROM rodada r
+     WHERE r.numero = p_num_rodada;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Rodada % não encontrada.', p_num_rodada;
+    END IF;
+
+    IF v_estado_rodada <> 'aberta' THEN
+        RAISE EXCEPTION
+            'Não é possível confirmar a escalação da rodada %: o mercado não está aberto (estado atual: "%").',
+            p_num_rodada, v_estado_rodada;
+    END IF;
+
+    SELECT e.id_esquema, esq.nome, e.status
+      INTO v_id_esquema, v_nome_esquema, v_status_esc
+      FROM escalacao e
+      JOIN esquema_tatico esq ON esq.id_esquema = e.id_esquema
+     WHERE e.id_tecnico = p_id_tecnico
+       AND e.num_rodada = p_num_rodada
+       FOR UPDATE OF e;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION
+            'Escalação não encontrada para o técnico % na rodada %.',
+            p_id_tecnico, p_num_rodada;
+    END IF;
+
+    IF v_status_esc = 'confirmada' THEN
+        RAISE EXCEPTION
+            'A escalação do técnico % na rodada % já está confirmada.',
+            p_id_tecnico, p_num_rodada;
+    END IF;
+
+    SELECT COALESCE(SUM(ep.quantidade), 0)
+      INTO v_total_esquema
+      FROM esquema_posicao ep
+     WHERE ep.id_esquema = v_id_esquema;
+
+    IF v_total_esquema <> 12 THEN
+        RAISE EXCEPTION
+            'Esquema tático "%" (ID %) mal configurado: soma de vagas igual a % (esperado: 12).',
+            v_nome_esquema, v_id_esquema, v_total_esquema;
+    END IF;
+
+    SELECT a.id_atleta, a.apelido, s.nome AS situacao_nome
+      INTO v_invalido
+      FROM escalacao_atleta ea
+      JOIN atleta a ON a.id_atleta = ea.id_atleta
+      JOIN situacao s ON s.id_situacao = a.id_situacao
+     WHERE ea.id_tecnico = p_id_tecnico
+       AND ea.num_rodada = p_num_rodada
+       AND lower(s.nome) NOT IN ('provável', 'dúvida')
+     LIMIT 1;
+
+    IF FOUND THEN
+        RAISE EXCEPTION
+            'Não é possível confirmar, o atleta "%" (ID %) está na situação "%". Removr ou substituir antes de confirmar.',
+            v_invalido.apelido, v_invalido.id_atleta, v_invalido.situacao_nome;
+    END IF;
+
+    FOR v_pos IN
+        SELECT p.id_posicao,
+               p.nome AS nome_posicao,
+               COALESCE(ep.quantidade, 0) AS qtd_exigida,
+               COUNT(esc.id_atleta)       AS qtd_escalada
+          FROM posicao p
+          LEFT JOIN esquema_posicao ep
+            ON ep.id_posicao = p.id_posicao
+           AND ep.id_esquema = v_id_esquema
+          LEFT JOIN (
+              SELECT ea.id_atleta, a.id_posicao
+                FROM escalacao_atleta ea
+                JOIN atleta a ON a.id_atleta = ea.id_atleta
+               WHERE ea.id_tecnico = p_id_tecnico
+                 AND ea.num_rodada = p_num_rodada
+          ) esc ON esc.id_posicao = p.id_posicao
+         GROUP BY p.id_posicao, p.nome, ep.quantidade
+         ORDER BY p.id_posicao
+    LOOP
+        IF v_pos.qtd_escalada <> v_pos.qtd_exigida THEN
+            RAISE EXCEPTION
+                'Escalação incompatível com o esquema %: a posição "%" exige % escolhido(s), mas só há % na escalação.',
+                v_nome_esquema, v_pos.nome_posicao, v_pos.qtd_exigida, v_pos.qtd_escalada;
+        END IF;
+    END LOOP;
+
+    SELECT COUNT(*) FILTER (WHERE ea.eh_capitao AND p.abreviacao <> 'tec'),
+           COUNT(*) FILTER (WHERE ea.eh_capitao AND p.abreviacao =  'tec')
+      INTO v_qtd_cap_atleta, v_qtd_cap_tec
+      FROM escalacao_atleta ea
+      JOIN atleta  a ON a.id_atleta  = ea.id_atleta
+      JOIN posicao p ON p.id_posicao = a.id_posicao
+     WHERE ea.id_tecnico = p_id_tecnico
+       AND ea.num_rodada = p_num_rodada;
+
+    IF v_qtd_cap_tec > 0 THEN
+        RAISE EXCEPTION 'O técnico não pode ser escolhido como capitão da escalação.';
+    END IF;
+
+    IF v_qtd_cap_atleta <> 1 THEN
+        RAISE EXCEPTION
+            'A escalação confirmada deve possuir somente 1 capitão entre os 11 atletas (encontrados: %).',
+            v_qtd_cap_atleta;
+    END IF;
+
+    SELECT t.patrimonio
+      INTO v_patrimonio
+      FROM tecnico t
+     WHERE t.id_tecnico = p_id_tecnico
+       FOR UPDATE;
+
+    SELECT COALESCE(SUM(ea.preco_pago), 0.00)
+      INTO v_custo_total
+      FROM escalacao_atleta ea
+     WHERE ea.id_tecnico = p_id_tecnico
+       AND ea.num_rodada = p_num_rodada;
+
+    IF v_custo_total > v_patrimonio THEN
+        RAISE EXCEPTION
+            'Não é possível confirmar: o custo total da escalação (C$ %) ultrapassa o patrimônio disponível (C$ %).',
+            to_char(v_custo_total, 'FM999999990.00'),
+            to_char(v_patrimonio,  'FM999999990.00');
+    END IF;
+
+    UPDATE escalacao
+       SET status               = 'confirmada',
+           timestamp_confirmacao = CURRENT_TIMESTAMP
+     WHERE id_tecnico = p_id_tecnico
+       AND num_rodada = p_num_rodada;
+END;
+$$;
