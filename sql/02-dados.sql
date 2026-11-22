@@ -25,3 +25,15 @@ VALUES
 ON CONFLICT (sigla) DO UPDATE
    SET descricao    = EXCLUDED.descricao,
        valor_pontos = EXCLUDED.valor_pontos;
+
+INSERT INTO scout_posicao (sigla_scout, id_posicao)
+SELECT ts.sigla, p.id_posicao
+  FROM tipo_scout ts
+  JOIN posicao p
+    ON (
+         (ts.sigla IN ('DE', 'DP', 'GS') AND p.abreviacao = 'gol')
+      OR (ts.sigla = 'SG' AND p.abreviacao IN ('gol', 'lat', 'zag'))
+      OR (ts.sigla NOT IN ('DE', 'DP', 'GS', 'SG')
+          AND p.abreviacao IN ('gol', 'lat', 'zag', 'mei', 'ata'))
+    )
+ON CONFLICT (sigla_scout, id_posicao) DO NOTHING;
