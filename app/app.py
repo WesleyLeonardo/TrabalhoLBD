@@ -715,3 +715,293 @@ class Trabalho:
             print(f"\nAtleta {id_atleta} definido como capitão da rodada {num_rodada}.")
         except psycopg2.Error as err:
             tratar_erro_banco(self.conn, err)
+
+    def confirmar_escalacao(self) -> None:
+        id_tecnico = self.exigir_tecnico_ativo()
+        if id_tecnico is None:
+            return
+
+        num_rodada = self.informar_rodada_alvo()
+        if num_rodada is None:
+            return
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    "CALL sp_confirmar_escalacao(%s, %s::SMALLINT);",
+                    (id_tecnico, num_rodada),
+                )
+            self.conn.commit()
+            print(f"\nEscalação da rodada {num_rodada} confirmada com sucesso!")
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
+
+    def menu_ranking(self) -> None:
+        while True:
+            print("\n--- RANKING ---")
+            print("1. Ranking acumulado de uma liga")
+            print("2. Ranking por rodada de uma liga")
+            print("0. Voltar")
+            op = input("Opção: ").strip()
+
+            if op == "1":
+                self.exibir_ranking_acumulado()
+            elif op == "2":
+                self.exibir_ranking_rodada()
+            elif op == "0":
+                return
+            else:
+                print("Opção inválida.")
+
+    def exibir_ranking_acumulado(self) -> None:
+        self.listar_ligas()
+        id_liga = ler_inteiro("ID da liga")
+        if id_liga is None:
+            return
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT posicao, tecnico, nome_time, pontuacao_acumulada
+                  FROM vw_ranking
+                 WHERE id_liga = %s
+                 ORDER BY posicao ASC, tecnico ASC;
+                """,
+                (id_liga,),
+            )
+            linhas = cur.fetchall()
+
+        imprimir_tabela(["Pos.", "Técnico", "Time", "Pontos Acumulados"], linhas)
+
+    def exibir_ranking_rodada(self) -> None:
+        self.listar_ligas()
+        id_liga = ler_inteiro("ID da liga")
+        if id_liga is None:
+            return
+
+        num_rodada = ler_inteiro("Número da rodada")
+        if num_rodada is None:
+            return
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                WITH pontuacoes AS (
+                    SELECT t.id_tecnico,
+                           t.apelido AS tecnico,
+                           t.nome_time,
+                           COALESCE(e.status, 'não escalou') AS status_escalacao,
+                           CASE
+                               WHEN r.estado = 'consolidada'
+                               THEN fn_pontuacao_escalacao(t.id_tecnico, r.numero)
+                               ELSE 0.00
+                           END AS pontuacao_rodada
+                      FROM liga_participacao lp
+                      JOIN tecnico t ON t.id_tecnico = lp.id_tecnico
+                      JOIN rodada  r ON r.numero     = %s
+                      LEFT JOIN escalacao e
+                        ON e.id_tecnico = t.id_tecnico
+                       AND e.num_rodada = r.numero
+                     WHERE lp.id_liga = %s
+                )
+                SELECT RANK() OVER (ORDER BY pontuacao_rodada DESC) AS posicao,
+                       tecnico,
+                       nome_time,
+                       status_escalacao,
+                       ROUND(pontuacao_rodada, 2) AS pontuacao_rodada
+                  FROM pontuacoes
+                 ORDER BY posicao ASC, tecnico ASC;
+                """,
+                (num_rodada, id_liga),
+            )
+            linhas = cur.fetchall()
+
+        imprimir_tabela(
+            ["Pos.", "Técnico", "Time", "Escalação", f"Pontos (Rod. {num_rodada})"],
+            linhas,
+        )
+
+            def menu_admin(self) -> None:
+        while True:
+            print("\n--- ADMINISTRAÇÃO ---")
+            print("1. Listar rodadas e estados")
+            print("2. Abrir rodada")
+            print("3. Fechar mercado de uma rodada")
+            print("4. Consolidar rodada")
+            print("0. Voltar")
+            op = input("Opção: ").strip()
+
+            if op == "1":
+                self.listar_rodadas()
+            elif op == "2":
+                self.abrir_rodada()
+            elif op == "3":
+                self.fechar_rodada()
+            elif op == "4":
+                self.consolidar_rodada()
+            elif op == "0":
+                return
+            else:
+                print("Opção inválida.")
+
+    def listar_rodadas(self) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT r.numero,
+                       r.estado,
+                       COUNT(DISTINCT p.id_partida) AS partidas,
+                       COUNT(DISTINCT e.id_tecnico) FILTER (WHERE e.status = 'confirmada') AS escalacoes_confirmadas
+                  FROM rodada r
+                  LEFT JOIN partida   p ON p.num_rodada = r.numero
+                  LEFT JOIN escalacao e ON e.num_rodada = r.numero
+                 GROUP BY r.numero, r.estado
+                 ORDER BY r.numero;
+                """
+            )
+            rodadas = cur.fetchall()
+
+        imprimir_tabela(
+            ["Rodada", "Estado", "Partidas", "Escalações Confirmadas"],
+            rodadas,
+        )
+
+    def abrir_rodada(self) -> None:
+        num_rodada = ler_inteiro("Número da rodada a abrir (1..38)")
+        if num_rodada is None:
+            return
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM rodada WHERE numero = %s;",
+                    (num_rodada,),
+                )
+                existe = cur.fetchone() is not None
+
+                if existe:
+                    cur.execute(
+                        """
+                        UPDATE rodada
+                           SET estado = 'aberta'
+                         WHERE numero = %s;
+                        """,
+                        (num_rodada,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO rodada (numero, estado)
+                        VALUES (%s, 'aberta');
+                        """,
+                        (num_rodada,),
+                    )
+            self.conn.commit()
+            print(f"\nRodada {num_rodada} aberta com sucesso!")
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
+
+    def fechar_rodada(self) -> None:
+        rodada_aberta = self.obter_rodada_aberta()
+        num_rodada = ler_inteiro("Número da rodada a fechar", padrao=rodada_aberta)
+        if num_rodada is None:
+            return
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE rodada
+                       SET estado = 'fechada'
+                     WHERE numero = %s;
+                    """,
+                    (num_rodada,),
+                )
+                atualizadas = cur.rowcount
+
+            if atualizadas == 0:
+                self.conn.rollback()
+                print(f"\nRodada {num_rodada} não encontrada.")
+                return
+
+            self.conn.commit()
+            print(f"\nMercado da rodada {num_rodada} fechado com sucesso!")
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
+
+    def consolidar_rodada(self) -> None:
+        num_rodada = ler_inteiro("Número da rodada a consolidar")
+        if num_rodada is None:
+            return
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    "CALL sp_consolidar_rodada(%s::SMALLINT);",
+                    (num_rodada,),
+                )
+            self.conn.commit()
+            print(
+                f"\nRodada {num_rodada} consolidada com sucesso! "
+                "Pontuações, valorizações e patrimônios foram atualizados."
+            )
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
+
+    def executar(self) -> None:
+        while True:
+            tec = self.obter_tecnico_ativo()
+            rodada_aberta = self.obter_rodada_aberta()
+
+            print("\n" + "=" * 69)
+            print("                  TRABALHO LBD - MENU")
+            print("=" * 69)
+            if tec:
+                print(f"Técnico ativo : {tec[1]} (ID {tec[0]}) | Time: {tec[2]} | C$ {tec[3]:.2f}")
+            else:
+                print("Técnico ativo : (nenhum selecionado)")
+            print(
+                f"Mercado       : Rodada {rodada_aberta} ABERTA"
+                if rodada_aberta is not None
+                else "Mercado       : Fechado (nenhuma rodada aberta)"
+            )
+            print("-" * 69)
+            print("1. Perfil e Ligas")
+            print("2. Mercado e Escalação")
+            print("3. Ranking")
+            print("4. Admin (Rodadas)")
+            print("0. Sair")
+
+            op = input("Opção: ").strip()
+            if op == "1":
+                self.menu_perfil_e_ligas()
+            elif op == "2":
+                self.menu_mercado_e_escalacao()
+            elif op == "3":
+                self.menu_ranking()
+            elif op == "4":
+                self.menu_admin()
+            elif op == "0":
+                print("Encerrando Liga FACOM Fantasy.")
+                return
+            else:
+                print("Opção inválida.")
+
+
+def main() -> None:
+    try:
+        conn = conectar_banco()
+    except psycopg2.Error as err:
+        print(f"Erro ao conectar ao PostgreSQL: {err}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        Trabalho(conn).executar()
+    except (KeyboardInterrupt, EOFError):
+        print("\nAté logo!")
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    main()
