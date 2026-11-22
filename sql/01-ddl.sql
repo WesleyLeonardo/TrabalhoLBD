@@ -120,6 +120,7 @@ CREATE TABLE liga (
 
 CREATE TABLE atleta (
     id_atleta      INTEGER        NOT NULL,
+    nome_completo  VARCHAR(150)   NOT NULL,
     apelido        VARCHAR(80)    NOT NULL,
     preco_atual    NUMERIC(10, 2) NOT NULL DEFAULT 1.00,
     id_posicao     SMALLINT       NOT NULL,
