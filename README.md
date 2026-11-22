@@ -4,6 +4,10 @@ Repositório para o trabalho de LBD
     Natan Alves Teodoro da Silva    RGA: >@natanlves
     Wesley Leonardo da Silva        RGA: @WesleyLeonardo
 
+## Link do Repositório
+Link:
+<https://github.com/WesleyLeonardo/TrabalhoLBD>
+
 ## Vídeo
 Link: 
 LINK-REMOVIDO
