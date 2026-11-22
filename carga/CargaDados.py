@@ -440,7 +440,7 @@ def determinar_rodadas(
     ultima_jogada = 38 if (rodada_atual == 38 and status != 1) else max(1, rodada_atual - 1)
 
     inicio = inicio_arg if inicio_arg is not None else 1
-    fim = fim_arg if fim_arg is not None else min(ultima_jogada, max(10, inicio + 9))
+    fim = fim_arg if fim_arg is not None else min(ultima_jogada, max(30, inicio + 29))
 
     if inicio < 1 or fim > 38 or inicio > fim:
         raise ValueError(f"Intervalo de rodadas inválido: {inicio}..{fim}")
