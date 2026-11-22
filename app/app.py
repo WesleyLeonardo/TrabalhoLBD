@@ -348,3 +348,370 @@ class Trabalho:
             print(f'\nLiga "{nome_liga}" (ID {id_liga}) criada com sucesso. Você já foi inscrito como dono.')
         except psycopg2.Error as err:
             tratar_erro_banco(self.conn, err)
+
+    def entrar_em_liga(self) -> None:
+        id_tecnico = self.exigir_tecnico_ativo()
+        if id_tecnico is None:
+            return
+
+        self.listar_ligas()
+        id_liga = ler_inteiro("ID da liga desejada")
+        if id_liga is None:
+            return
+
+        codigo = ler_texto(
+            "Código de convite (deixe em branco se for pública): ",
+            obrigatorio=False,
+        )
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    "CALL sp_entrar_liga(%s, %s, %s);",
+                    (id_tecnico, id_liga, codigo),
+                )
+            self.conn.commit()
+            print("\nEntrada na liga registrada com sucesso!")
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
+
+    def menu_mercado_e_escalacao(self) -> None:
+        while True:
+            print("\n--- MERCADO E ESCALAÇÃO ---")
+            print("1. Consultar mercado da rodada aberta (com filtros)")
+            print("2. Ver minha escalação")
+            print("3. Escolher / alterar esquema tático da escalação")
+            print("4. Incluir atleta na escalação")
+            print("5. Remover atleta da escalação")
+            print("6. Definir capitão da escalação")
+            print("7. Confirmar escalação")
+            print("0. Voltar")
+            op = input("Opção: ").strip()
+
+            if op == "1":
+                self.consultar_mercado()
+            elif op == "2":
+                self.ver_escalacao()
+            elif op == "3":
+                self.definir_esquema()
+            elif op == "4":
+                self.incluir_atleta()
+            elif op == "5":
+                self.remover_atleta()
+            elif op == "6":
+                self.definir_capitao()
+            elif op == "7":
+                self.confirmar_escalacao()
+            elif op == "0":
+                return
+            else:
+                print("Opção inválida.")
+
+    def consultar_mercado(self) -> None:
+        print("\n[Mercado da Rodada Aberta — deixe em branco para não filtrar]")
+        pos_filtro = ler_texto("Posição (gol, lat, zag, mei, ata, tec): ", obrigatorio=False)
+        clube_filtro = ler_texto("Clube (sigla de 3 letras ou parte do nome): ", obrigatorio=False)
+        preco_max = ler_decimal_opcional("Preço máximo em C$ (ex.: 12.00): ")
+        limite = ler_inteiro("Quantidade máxima de linhas a exibir", padrao=30) or 30
+
+        clube_like = f"%{clube_filtro}%" if clube_filtro else None
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT rodada_aberta,
+                       id_atleta,
+                       apelido,
+                       clube_abreviacao || ' - ' || clube AS clube,
+                       posicao_abreviacao AS pos,
+                       situacao,
+                       preco_atual,
+                       media,
+                       pontuacao_ultima_rodada
+                  FROM vw_mercado
+                 WHERE (%s IS NULL OR lower(posicao_abreviacao) = lower(%s))
+                   AND (%s IS NULL OR lower(clube_abreviacao) = lower(%s) OR clube ILIKE %s)
+                   AND (%s IS NULL OR preco_atual <= %s)
+                 ORDER BY preco_atual DESC, media DESC, apelido ASC
+                 LIMIT %s;
+                """,
+                (
+                    pos_filtro, pos_filtro,
+                    clube_filtro, clube_filtro, clube_like,
+                    preco_max, preco_max,
+                    limite,
+                ),
+            )
+            atletas = cur.fetchall()
+
+        if not atletas and self.obter_rodada_aberta() is None:
+            print("\nNão há rodada aberta no momento.")
+            return
+
+        imprimir_tabela(
+            ["Rod.", "ID", "Atleta", "Clube", "Pos", "Situação", "Preço (C$)", "Média", "Últ. Pont."],
+            atletas,
+        )
+
+    def ver_escalacao(self) -> None:
+        id_tecnico = self.exigir_tecnico_ativo()
+        if id_tecnico is None:
+            return
+
+        num_rodada = self.informar_rodada_alvo()
+        if num_rodada is None:
+            return
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT e.num_rodada,
+                       esq.nome,
+                       e.status,
+                       e.timestamp_confirmacao,
+                       t.patrimonio,
+                       COALESCE(SUM(ea.preco_pago), 0.00) AS custo_total
+                  FROM escalacao e
+                  JOIN esquema_tatico esq ON esq.id_esquema = e.id_esquema
+                  JOIN tecnico t          ON t.id_tecnico   = e.id_tecnico
+                  LEFT JOIN escalacao_atleta ea
+                    ON ea.id_tecnico = e.id_tecnico
+                   AND ea.num_rodada = e.num_rodada
+                 WHERE e.id_tecnico = %s
+                   AND e.num_rodada = %s
+                 GROUP BY e.num_rodada, esq.nome, e.status, e.timestamp_confirmacao, t.patrimonio;
+                """,
+                (id_tecnico, num_rodada),
+            )
+            cabecalho = cur.fetchone()
+
+            if cabecalho is None:
+                print(f"\nVocê ainda não iniciou uma escalação na rodada {num_rodada}.")
+                return
+
+            print(
+                f"\nRodada {cabecalho[0]} | Esquema: {cabecalho[1]} | Status: {cabecalho[2]} | "
+                f"Custo: C$ {cabecalho[5]:.2f} / Patrimônio: C$ {cabecalho[4]:.2f}"
+            )
+            if cabecalho[3]:
+                print(f"Confirmada em: {cabecalho[3]}")
+
+            cur.execute(
+                """
+                SELECT a.id_atleta,
+                       a.apelido,
+                       p.abreviacao AS pos,
+                       COALESCE(c.abreviacao, '---') AS clube,
+                       s.nome AS situacao,
+                       ea.preco_pago,
+                       CASE WHEN ea.eh_capitao THEN 'SIM (1.5x)' ELSE '' END AS capitao
+                  FROM escalacao_atleta ea
+                  JOIN atleta   a ON a.id_atleta   = ea.id_atleta
+                  JOIN posicao  p ON p.id_posicao  = a.id_posicao
+                  JOIN situacao s ON s.id_situacao = a.id_situacao
+                  LEFT JOIN clube c ON c.id_clube  = a.id_clube_atual
+                 WHERE ea.id_tecnico = %s
+                   AND ea.num_rodada = %s
+                 ORDER BY p.id_posicao, a.apelido;
+                """,
+                (id_tecnico, num_rodada),
+            )
+            jogadores = cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT p.nome,
+                       COALESCE(ep.quantidade, 0) AS exigido,
+                       COUNT(esc.id_atleta)       AS escalado
+                  FROM posicao p
+                  JOIN escalacao e
+                    ON e.id_tecnico = %s
+                   AND e.num_rodada = %s
+                  LEFT JOIN esquema_posicao ep
+                    ON ep.id_esquema = e.id_esquema
+                   AND ep.id_posicao = p.id_posicao
+                  LEFT JOIN (
+                      SELECT ea.id_atleta, a.id_posicao
+                        FROM escalacao_atleta ea
+                        JOIN atleta a ON a.id_atleta = ea.id_atleta
+                       WHERE ea.id_tecnico = %s
+                         AND ea.num_rodada = %s
+                  ) esc ON esc.id_posicao = p.id_posicao
+                 GROUP BY p.id_posicao, p.nome, ep.quantidade
+                 ORDER BY p.id_posicao;
+                """,
+                (id_tecnico, num_rodada, id_tecnico, num_rodada),
+            )
+            resumo_pos = cur.fetchall()
+
+        imprimir_tabela(
+            ["ID", "Atleta", "Pos", "Clube", "Situação", "Preço Pago (C$)", "Capitão"],
+            jogadores,
+        )
+        imprimir_tabela(["Posição", "Exigido pelo Esquema", "Escalado"], resumo_pos)
+
+    def definir_esquema(self) -> None:
+        id_tecnico = self.exigir_tecnico_ativo()
+        if id_tecnico is None:
+            return
+
+        num_rodada = self.informar_rodada_alvo()
+        if num_rodada is None:
+            return
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT e.id_esquema,
+                       e.nome,
+                       string_agg(p.abreviacao || ':' || ep.quantidade, ', ' ORDER BY p.id_posicao) AS vagas
+                  FROM esquema_tatico e
+                  LEFT JOIN esquema_posicao ep ON ep.id_esquema = e.id_esquema
+                  LEFT JOIN posicao p          ON p.id_posicao  = ep.id_posicao
+                 GROUP BY e.id_esquema, e.nome
+                 ORDER BY e.id_esquema;
+                """
+            )
+            esquemas = cur.fetchall()
+
+        imprimir_tabela(["ID", "Esquema", "Distribuição"], esquemas)
+        id_esquema = ler_inteiro("ID do esquema tático")
+        if id_esquema is None:
+            return
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO escalacao (id_tecnico, num_rodada, id_esquema)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (id_tecnico, num_rodada) DO UPDATE
+                       SET id_esquema = EXCLUDED.id_esquema;
+                    """,
+                    (id_tecnico, num_rodada, id_esquema),
+                )
+            self.conn.commit()
+            print(f"\nEsquema tático atualizado para a rodada {num_rodada}.")
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
+
+    def incluir_atleta(self) -> None:
+        id_tecnico = self.exigir_tecnico_ativo()
+        if id_tecnico is None:
+            return
+
+        num_rodada = self.informar_rodada_alvo()
+        if num_rodada is None:
+            return
+
+        id_atleta = ler_inteiro("ID do atleta a incluir")
+        if id_atleta is None:
+            return
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO escalacao_atleta (
+                        id_tecnico, num_rodada, id_atleta, preco_pago, eh_capitao
+                    )
+                    SELECT %s, %s, a.id_atleta, a.preco_atual, FALSE
+                      FROM atleta a
+                     WHERE a.id_atleta = %s;
+                    """,
+                    (id_tecnico, num_rodada, id_atleta),
+                )
+                inseridos = cur.rowcount
+
+            if inseridos == 0:
+                self.conn.rollback()
+                print(f"\nAtleta com ID {id_atleta} não encontrado.")
+                return
+
+            self.conn.commit()
+            print(f"\nAtleta {id_atleta} incluído na escalação da rodada {num_rodada}.")
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
+
+    def remover_atleta(self) -> None:
+        id_tecnico = self.exigir_tecnico_ativo()
+        if id_tecnico is None:
+            return
+
+        num_rodada = self.informar_rodada_alvo()
+        if num_rodada is None:
+            return
+
+        id_atleta = ler_inteiro("ID do atleta a remover")
+        if id_atleta is None:
+            return
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    """
+                    DELETE FROM escalacao_atleta
+                     WHERE id_tecnico = %s
+                       AND num_rodada = %s
+                       AND id_atleta  = %s;
+                    """,
+                    (id_tecnico, num_rodada, id_atleta),
+                )
+                removidos = cur.rowcount
+
+            if removidos == 0:
+                self.conn.rollback()
+                print(f"\nAtleta {id_atleta} não estava nesta escalação.")
+                return
+
+            self.conn.commit()
+            print(f"\nAtleta {id_atleta} removido da escalação da rodada {num_rodada}.")
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
+
+    def definir_capitao(self) -> None:
+        id_tecnico = self.exigir_tecnico_ativo()
+        if id_tecnico is None:
+            return
+
+        num_rodada = self.informar_rodada_alvo()
+        if num_rodada is None:
+            return
+
+        id_atleta = ler_inteiro("ID do atleta escalado para ser capitão")
+        if id_atleta is None:
+            return
+
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE escalacao_atleta
+                       SET eh_capitao = FALSE
+                     WHERE id_tecnico = %s
+                       AND num_rodada = %s
+                       AND eh_capitao = TRUE;
+                    """,
+                    (id_tecnico, num_rodada),
+                )
+                cur.execute(
+                    """
+                    UPDATE escalacao_atleta
+                       SET eh_capitao = TRUE
+                     WHERE id_tecnico = %s
+                       AND num_rodada = %s
+                       AND id_atleta  = %s;
+                    """,
+                    (id_tecnico, num_rodada, id_atleta),
+                )
+                atualizados = cur.rowcount
+
+            if atualizados == 0:
+                self.conn.rollback()
+                print(f"\nO atleta {id_atleta} não faz parte da sua escalação na rodada {num_rodada}.")
+                return
+
+            self.conn.commit()
+            print(f"\nAtleta {id_atleta} definido como capitão da rodada {num_rodada}.")
+        except psycopg2.Error as err:
+            tratar_erro_banco(self.conn, err)
