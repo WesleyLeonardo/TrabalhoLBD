@@ -603,3 +603,75 @@ BEGIN
        AND num_rodada = p_num_rodada;
 END;
 $$;
+
+------------
+--- (f) --- 
+------------
+CREATE OR REPLACE PROCEDURE sp_entrar_liga(
+    p_id_tecnico     INTEGER,
+    p_id_liga        INTEGER,
+    p_codigo_convite VARCHAR DEFAULT NULL
+)
+LANGUAGE plpgsql
+SET search_path = trabalholbd, public
+AS $$
+DECLARE
+    v_nome_liga     VARCHAR(100);
+    v_publica       BOOLEAN;
+    v_codigo_real   VARCHAR(32);
+    v_limite        INTEGER;
+    v_qtd_atual     INTEGER;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM tecnico WHERE id_tecnico = p_id_tecnico) THEN
+        RAISE EXCEPTION 'Técnico com ID % não encontrado.', p_id_tecnico;
+    END IF;
+
+    SELECT l.nome, l.publica, l.codigo_convite, l.limite_participantes
+      INTO v_nome_liga, v_publica, v_codigo_real, v_limite
+      FROM liga l
+     WHERE l.id_liga = p_id_liga
+       FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Liga com ID % não encontrada.', p_id_liga;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+          FROM liga_participacao lp
+         WHERE lp.id_tecnico = p_id_tecnico
+           AND lp.id_liga    = p_id_liga
+    ) THEN
+        RAISE EXCEPTION 'O técnico já participa da liga "%".', v_nome_liga;
+    END IF;
+
+    IF NOT v_publica THEN
+        IF p_codigo_convite IS NULL OR btrim(p_codigo_convite) = '' THEN
+            RAISE EXCEPTION
+                'A liga "%" é privada necessita código de convite.',
+                v_nome_liga;
+        END IF;
+
+        IF p_codigo_convite <> v_codigo_real THEN
+            RAISE EXCEPTION
+                'Código inválido para "%".',
+                v_nome_liga;
+        END IF;
+    END IF;
+
+    SELECT COUNT(*)
+      INTO v_qtd_atual
+      FROM liga_participacao lp
+     WHERE lp.id_liga = p_id_liga;
+
+    IF v_qtd_atual >= v_limite THEN
+        RAISE EXCEPTION
+            'A liga "%" já atingiu o limite máximo de % participante(s).',
+            v_nome_liga, v_limite;
+    END IF;
+
+    INSERT INTO liga_participacao (id_tecnico, id_liga, data_entrada)
+    VALUES (p_id_tecnico, p_id_liga, CURRENT_TIMESTAMP);
+END;
+$$;
+
