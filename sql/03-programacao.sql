@@ -675,3 +675,133 @@ BEGIN
 END;
 $$;
 
+------------
+--- (g) ---
+------------
+CREATE OR REPLACE PROCEDURE sp_consolidar_rodada(
+    p_num_rodada SMALLINT
+)
+LANGUAGE plpgsql
+SET search_path = trabalholbd, public
+AS $$
+DECLARE
+    v_estado_rodada VARCHAR(12);
+    v_partidas_sem  INTEGER;
+    v_rec           RECORD;
+    v_esc           RECORD;
+    v_pontuacao     NUMERIC(10, 2);
+    v_media_previa  NUMERIC(12, 6);
+    v_variacao      NUMERIC(10, 2);
+    v_preco_novo    NUMERIC(10, 2);
+BEGIN
+    SELECT r.estado
+      INTO v_estado_rodada
+      FROM rodada r
+     WHERE r.numero = p_num_rodada
+       FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Rodada % não encontrada.', p_num_rodada;
+    END IF;
+
+    IF v_estado_rodada = 'consolidada' THEN
+        RAISE EXCEPTION
+            'A rodada % já foi consolidada e não pode ser consolidada novamente.',
+            p_num_rodada;
+    END IF;
+
+    IF v_estado_rodada <> 'fechada' THEN
+        RAISE EXCEPTION
+            'A rodada % não pode ser consolidada no estado "%". É necessário fechá-la antes.',
+            p_num_rodada, v_estado_rodada;
+    END IF;
+
+    SELECT COUNT(*)
+      INTO v_partidas_sem
+      FROM partida pt
+     WHERE pt.num_rodada = p_num_rodada
+       AND pt.valida = TRUE
+       AND (pt.placar_mandante IS NULL OR pt.placar_visitante IS NULL);
+
+    IF v_partidas_sem > 0 THEN
+        RAISE EXCEPTION
+            'Não é possível consolidar a rodada %: existem % partida(s) válida(s) sem placar registrado.',
+            p_num_rodada, v_partidas_sem;
+    END IF;
+
+    INSERT INTO atleta_rodada (id_atleta, num_rodada, id_clube, preco, entrou_em_campo)
+    SELECT a.id_atleta, p_num_rodada, a.id_clube_atual, a.preco_atual, FALSE
+      FROM atleta a
+     WHERE a.id_clube_atual IS NOT NULL
+    ON CONFLICT (id_atleta, num_rodada) DO NOTHING;
+
+    FOR v_rec IN
+        SELECT ar.id_atleta,
+               ar.entrou_em_campo,
+               a.preco_atual
+          FROM atleta_rodada ar
+          JOIN atleta a ON a.id_atleta = ar.id_atleta
+         WHERE ar.num_rodada = p_num_rodada
+         ORDER BY ar.id_atleta
+           FOR UPDATE OF a, ar
+    LOOP
+        IF v_rec.entrou_em_campo THEN
+            v_pontuacao := fn_pontuacao_atleta(v_rec.id_atleta, p_num_rodada);
+
+            SELECT AVG(fn_pontuacao_atleta(ar_ant.id_atleta, ar_ant.num_rodada))
+              INTO v_media_previa
+              FROM atleta_rodada ar_ant
+              JOIN rodada r_ant ON r_ant.numero = ar_ant.num_rodada
+             WHERE ar_ant.id_atleta = v_rec.id_atleta
+               AND ar_ant.entrou_em_campo = TRUE
+               AND r_ant.estado = 'consolidada';
+
+            IF v_media_previa IS NULL THEN
+                v_variacao := 0.00;
+            ELSE
+                v_variacao := ROUND(0.10 * (v_pontuacao - v_media_previa), 2);
+                v_variacao := GREATEST(-1.50, LEAST(1.50, v_variacao));
+            END IF;
+
+            v_preco_novo := GREATEST(1.00, ROUND(v_rec.preco_atual + v_variacao, 2));
+
+            UPDATE atleta
+               SET preco_atual = v_preco_novo
+             WHERE id_atleta = v_rec.id_atleta;
+
+            UPDATE atleta_rodada
+               SET preco = v_preco_novo
+             WHERE id_atleta  = v_rec.id_atleta
+               AND num_rodada = p_num_rodada;
+        ELSE
+            UPDATE atleta_rodada
+               SET preco = v_rec.preco_atual
+             WHERE id_atleta  = v_rec.id_atleta
+               AND num_rodada = p_num_rodada;
+        END IF;
+    END LOOP;
+
+    FOR v_esc IN
+        SELECT e.id_tecnico,
+               COALESCE(SUM(a.preco_atual - ea.preco_pago), 0.00) AS delta_patrimonio
+          FROM escalacao e
+          JOIN escalacao_atleta ea
+            ON ea.id_tecnico = e.id_tecnico
+           AND ea.num_rodada = e.num_rodada
+          JOIN atleta a
+            ON a.id_atleta = ea.id_atleta
+         WHERE e.num_rodada = p_num_rodada
+           AND e.status = 'confirmada'
+         GROUP BY e.id_tecnico
+         ORDER BY e.id_tecnico
+    LOOP
+        UPDATE tecnico
+           SET patrimonio = ROUND(patrimonio + v_esc.delta_patrimonio, 2)
+         WHERE id_tecnico = v_esc.id_tecnico;
+    END LOOP;
+
+    UPDATE rodada
+       SET estado = 'consolidada'
+     WHERE numero = p_num_rodada;
+END;
+$$;
