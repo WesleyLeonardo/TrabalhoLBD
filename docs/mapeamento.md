@@ -8,7 +8,7 @@ ESQUEMA_TATICO (<u>id_esquema</u>, nome)<br>
 TIPO_SCOUT (<u>sigla</u>, descricao, valor_pontos)<br>
 LIGA (<u>id_liga</u>, nome, descricao, codigo_convite, limite_participantes, publica, id_dono)<br>
 ATLETA (<u>id_atleta</u>, nome_completo, apelido, preco_atual, id_posicao, id_situacao, id_clube_atual)<br>
-PARTIDA (<u>id_partida</u>, local, data, hora, placar_mandante, placar_visitante, valida, num_rodada, id_clube_mandante, id_clube_visitante) -- Atributos compostos divididos. Juntos no .png pois fica mais elegante.<br>
+PARTIDA (<u>id_partida</u>, local, data, hora, placar_mandante, placar_visitante, valida, num_rodada, id_clube_mandante, id_clube_visitante) -- Atributos compostos decompostos em atributos atômicos no esquema relacional.<br>
 ATLETA_RODADA (<u>id_atleta</u>, <u>num_rodada</u>, id_clube, preco, entrou_em_campo)<br>
 ESCALACAO (<u>id_tecnico</u>, <u>num_rodada</u>, id_esquema, status, timestamp_confirmacao)<br>
 LIGA_PARTICIPACAO (<u>id_tecnico</u>, <u>id_liga</u>, data_entrada)<br>

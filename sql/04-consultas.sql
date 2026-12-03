@@ -93,7 +93,7 @@ SELECT *
  ORDER BY id_liga, posicao, tecnico;
 
 ------------
---- (c) --- Fiquei em dúvida se era para fazer com visão ou não. Pois não pediu para criar visão...
+--- (c) ---
 ------------
 WITH desempenho AS (
     SELECT a.id_atleta,

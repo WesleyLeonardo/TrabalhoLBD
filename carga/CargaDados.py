@@ -272,7 +272,7 @@ def obter_scouts_permitidos(cur: psycopg2.extensions.cursor) -> set[tuple[str, i
     permitidos = {(row[0], int(row[1])) for row in cur.fetchall()}
     if not permitidos:
         raise RuntimeError(
-            "Tabela tipo_scout/scout_posicao vazia. Execute 02-dados.sql antes de carga_dados.py."
+            "Tabela tipo_scout/scout_posicao vazia. Execute 02-dados.sql antes de CargaDados.py."
         )
     return permitidos
 
@@ -457,7 +457,7 @@ def main() -> None:
         "--cache-dir",
         type=Path,
         default=DEFAULT_CACHE_DIR,
-        help="Diretório para salvar/ler os arquivos JSON da API (padrão: ./cache_cartola).",
+        help="Diretório para salvar/ler os arquivos JSON da API (padrão: ./carga/cache_cartola).",
     )
     parser.add_argument(
         "--refresh",

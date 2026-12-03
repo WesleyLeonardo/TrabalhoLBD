@@ -40,11 +40,8 @@ ON CONFLICT (sigla_scout, id_posicao) DO NOTHING;
 
 INSERT INTO tecnico (nome, email, apelido, nome_time, patrimonio)
 VALUES
-    ('Wesley',   'wesley.leonardo@email.com',   'Wesley', 'Wesley Futebol Clube',         100.00),
-    ('Natan',  'natan.alves@email.com',   'Natan',     'Natan Futebol Clube',             100.00),
-	
-	--utilizado IA para gerar alguns dados aleatórios
-
+    ('Wesley',   'wesley.leonardo@email.com',   'Wesley', 'Wesley Futebol Clube', 100.00),
+    ('Natan',  'natan.alves@email.com',   'Natan',     'Natan Futebol Clube', 100.00),
     ('Carlos Eduardo Silva', 'carlos.silva@email.com', 'Carlão', 'Atlético Horizonte', 100.00),
 	('Mariana Costa Oliveira', 'mariana.oliveira@email.com', 'Mari', 'Estrela do Norte FC', 100.00),
 	('Roberto Almeida Santos', 'roberto.santos@email.com', 'Betão', 'União da Serra', 100.00),
@@ -83,15 +80,15 @@ SELECT t.id_tecnico, l.id_liga, v.data_entrada
           ('ricardo.gomes@email.com', 'LIGA1', TIMESTAMPTZ '2026-11-11 15:45:00-04'),
 
           -- Liga Pública 2
-          ('natan.alves@email.com',   'LIGA2',  TIMESTAMPTZ '2026-11-12 09:00:00-04'),
-          ('patricia.ribeiro@email.com',   'LIGA2',  TIMESTAMPTZ '2026-11-12 09:20:00-04'),
-          ('marcos.dias@email.com',    'LIGA2',  TIMESTAMPTZ '2026-11-12 10:05:00-04'),
-          ('camila.castro@email.com',  'LIGA2',  TIMESTAMPTZ '2026-11-12 11:30:00-04'),
+          ('natan.alves@email.com', 'LIGA2',  TIMESTAMPTZ '2026-11-12 09:00:00-04'),
+          ('patricia.ribeiro@email.com', 'LIGA2',  TIMESTAMPTZ '2026-11-12 09:20:00-04'),
+          ('marcos.dias@email.com', 'LIGA2',  TIMESTAMPTZ '2026-11-12 10:05:00-04'),
+          ('camila.castro@email.com', 'LIGA2',  TIMESTAMPTZ '2026-11-12 11:30:00-04'),
           ('carlos.silva@email.com', 'LIGA2',  TIMESTAMPTZ '2026-11-12 13:15:00-04'),
         
           -- Liga Privada
           ('carlos.silva@email.com', 'LIGA3', TIMESTAMPTZ '2026-11-13 08:30:00-04'),
-          ('wesley.leonardo@email.com',   'LIGA3', TIMESTAMPTZ '2026-11-13 08:45:00-04'),
+          ('wesley.leonardo@email.com', 'LIGA3', TIMESTAMPTZ '2026-11-13 08:45:00-04'),
           ('natan.alves@email.com',   'LIGA3', TIMESTAMPTZ '2026-11-13 09:10:00-04'),
           ('camila.castro@email.com', 'LIGA3', TIMESTAMPTZ '2026-11-13 09:50:00-04'),
 		  ('juliana.rocha@email.com', 'LIGA3', TIMESTAMPTZ '2026-11-13 09:50:00-04')
