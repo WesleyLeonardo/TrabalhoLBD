@@ -1,0 +1,10 @@
+services:
+  postgres:
+    image: postgres:18
+    container_name: pg-lbd
+    environment:
+      POSTGRES_USER: ${PGUSER:-lbd}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-lbd}
+      POSTGRES_DB: ${PGDATABASE:-lbd}
+    ports:
+      - "${PGPORT:-5432}:5432"
